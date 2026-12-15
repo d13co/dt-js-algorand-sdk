@@ -290,6 +290,55 @@ describe('Retry policy', () => {
       );
     });
 
+    it('never retries a 500 that says the round could not be re-evaluated', () => {
+      const message =
+        "failed retrieving State Delta: re-evaluating the round's block failed: round 5: the result differs from the stored changes";
+      for (const path of [
+        '/v2/deltas/5',
+        '/v2/deltas/5/txn/state-changes',
+        '/v2/deltas/5/txn/state-changes?include=trace',
+      ]) {
+        assert.deepStrictEqual(
+          retryDecision(httpError(500, { message }), ctx(1, 'get', path)),
+          { retry: false, reason: 'not-retryable' },
+          path
+        );
+        // Either way the message arrives: in the error text or only in the body
+        assert.strictEqual(
+          retryDecision(
+            httpError(500, { message, inBodyOnly: true }),
+            ctx(1, 'get', path)
+          ).retry,
+          false,
+          path
+        );
+        // A plain 500 on the same route is retried
+        const plain = retryDecision(httpError(500), ctx(1, 'get', path));
+        assert.strictEqual(plain.retry, true, path);
+        assert.strictEqual(plain.reason, 'server-error', path);
+      }
+      // A POST to a deltas route is not a re-evaluation
+      const post = retryDecision(
+        httpError(500, { message }),
+        ctx(1, 'post', '/v2/deltas/5')
+      );
+      assert.strictEqual(post.retry, true);
+      assert.strictEqual(post.reason, 'server-error');
+      // The same text on another route is retried
+      for (const path of [
+        '/v2/status',
+        '/v2/deltas/txn/group/ABC',
+        '/v2/deltas/5/txn/group',
+      ]) {
+        const other = retryDecision(
+          httpError(500, { message }),
+          ctx(1, 'get', path)
+        );
+        assert.strictEqual(other.retry, true, path);
+        assert.strictEqual(other.reason, 'server-error', path);
+      }
+    });
+
     it('does not retry other statuses, 413 included', () => {
       for (const status of [400, 401, 404, 413]) {
         assert.strictEqual(

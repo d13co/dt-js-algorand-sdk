@@ -353,9 +353,12 @@ export function isStateChangesTooLarge(err: unknown): boolean {
 
 /**
  * Whether an error is the node's 503 "the node is busy: try again later or on
- * another node", from its limit on concurrent simulate, query, versions and
- * delta requests, or "every slot for re-evaluating old rounds is in use", from
- * `getLedgerStateDelta` for a round older than the node's in-memory deltas.
+ * another node", from its limit on concurrent simulate and query requests, or
+ * "every slot for re-evaluating old rounds is in use", from
+ * `getLedgerStateDelta` for a round older than the node's in-memory deltas and
+ * from `getTxnStateChangesForRound`, which share the node's two re-evaluation
+ * slots. The versions
+ * endpoints have no concurrency limit.
  * Retry after a moment (`retryAfterSeconds(err)`, 1 when a proxy dropped the
  * header), or on another node. It is matched by status and message, not
  * `Retry-After`.

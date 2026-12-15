@@ -194,8 +194,8 @@ function trimPath(path: string) {
  * too long and a retry would do the same: `POST /v2/query`,
  * `POST /v2/transactions/simulate`, `GET /v2/deltas/{round}` and
  * `GET /v2/deltas/{round}/txn/state-changes`, and `GET` of a
- * `/v2/.../versions` or `/v2/.../holders` listing (not algod's own
- * `GET /versions`). Split or narrow it instead.
+ * `/v2/.../versions` listing (not algod's own `GET /versions`). Split or
+ * narrow it instead. The asset holders listing has no time limit.
  */
 export function isTimeLimitedRequest(
   method: RetryRequest['method'],
@@ -206,7 +206,7 @@ export function isTimeLimitedRequest(
     return p === '/v2/query' || p === '/v2/transactions/simulate';
   }
   if (method === 'get') {
-    return /^\/v2\/.+\/(versions|holders)$|^\/v2\/deltas\/\d+(\/txn\/state-changes)?$/.test(
+    return /^\/v2\/.+\/versions$|^\/v2\/deltas\/\d+(\/txn\/state-changes)?$/.test(
       p
     );
   }

@@ -256,7 +256,6 @@ describe('Retry policy', () => {
           '/v2/deltas/123/txn/state-changes?format=msgpack&include=trace',
         ],
         ['get', '/v2/applications/1/boxes/versions'],
-        ['get', '/v2/assets/31566704/holders'],
       ] as const) {
         assert.ok(isTimeLimitedRequest(method, path), path);
         assert.strictEqual(
@@ -270,6 +269,15 @@ describe('Retry policy', () => {
       );
       // Other deltas routes are not re-evaluated under the time limit
       assert.ok(!isTimeLimitedRequest('get', '/v2/deltas/txn/group/ABC'));
+      assert.ok(!isTimeLimitedRequest('get', '/v2/deltas/123/txn/group'));
+      // The asset holders listing has no time limit, so a 504 is retried
+      assert.ok(!isTimeLimitedRequest('get', '/v2/assets/31566704/holders'));
+      const holders = retryDecision(
+        httpError(504),
+        ctx(1, 'get', '/v2/assets/31566704/holders')
+      );
+      assert.strictEqual(holders.retry, true);
+      assert.strictEqual(holders.reason, 'server-error');
       // algod's own version endpoint is no listing
       assert.ok(!isTimeLimitedRequest('get', '/versions'));
       assert.strictEqual(

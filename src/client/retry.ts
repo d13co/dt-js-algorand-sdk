@@ -189,12 +189,25 @@ function trimPath(path: string) {
   return path.replace(/[?#].*$/, '').replace(/\/+$/, '');
 }
 
+const REEVALUATING_PATH = /^\/v2\/deltas\/\d+(\/txn\/state-changes)?$/;
+
+/**
+ * Whether a request is a `GET /v2/deltas/{round}` or
+ * `GET /v2/deltas/{round}/txn/state-changes`, which the node answers by
+ * re-evaluating the round's block: always for state changes, and for deltas
+ * only for a round older than the in-memory ones.
+ */
+function isReevaluatingRequest(method: RetryRequest['method'], path: string) {
+  return method === 'get' && REEVALUATING_PATH.test(trimPath(path));
+}
+
 /**
  * Whether a request runs under the node's time limit, so a 504 means it ran
  * too long and a retry would do the same: `POST /v2/query`,
- * `POST /v2/transactions/simulate`, `GET /v2/deltas/{round}`, and `GET` of a
- * `/v2/.../versions` or `/v2/.../holders` listing (not algod's own
- * `GET /versions`). Split or narrow it instead.
+ * `POST /v2/transactions/simulate`, `GET /v2/deltas/{round}` and
+ * `GET /v2/deltas/{round}/txn/state-changes`, and `GET` of a
+ * `/v2/.../versions` listing (not algod's own `GET /versions`). Split or
+ * narrow it instead. The asset holders listing has no time limit.
  */
 export function isTimeLimitedRequest(
   method: RetryRequest['method'],
@@ -205,7 +218,7 @@ export function isTimeLimitedRequest(
     return p === '/v2/query' || p === '/v2/transactions/simulate';
   }
   if (method === 'get') {
-    return /^\/v2\/.+\/(versions|holders)$|^\/v2\/deltas\/\d+$/.test(p);
+    return /^\/v2\/.+\/versions$/.test(p) || REEVALUATING_PATH.test(p);
   }
   return false;
 }
@@ -250,7 +263,7 @@ function defaultDecision(
   policy: RetryPolicy
 ): RetryDecision {
   if (ctx.signal?.aborted) return { retry: false, reason: 'aborted' };
-  const { status } = describe(err);
+  const { status, text } = describe(err);
   let reason: RetryWaitReason;
   let minDelayMs = 0;
   let retryAfterMs: number | undefined;
@@ -261,6 +274,18 @@ function defaultDecision(
     }
     if (status === 504 && isTimeLimitedRequest(ctx.method, ctx.path)) {
       return { retry: false, reason: 'time-limit' };
+    }
+    // The node could not reproduce the round: it fails the same way again,
+    // after re-running the block in one of its few re-evaluation slots. Not
+    // when it failed because the node is stopping, which closes its stores:
+    // the retry may reach another node, or this one restarted
+    if (
+      status === 500 &&
+      isReevaluatingRequest(ctx.method, ctx.path) &&
+      text.includes("re-evaluating the round's block failed") &&
+      !/store closed|database is closed/.test(text)
+    ) {
+      return { retry: false, reason: 'not-retryable' };
     }
     if (!policy.retryStatuses.includes(status)) {
       return { retry: false, reason: 'not-retryable' };
@@ -317,8 +342,10 @@ function defaultDecision(
  * in DTALGOSDK.md ("Retries"). In order:
  * - an aborted request is not retried;
  * - a 503 for history the node can't serve, a 504 from a request under the
- *   node's time limit ({@link isTimeLimitedRequest}), a status not in
- *   `retryStatuses` and an error that is no network error are not retried;
+ *   node's time limit ({@link isTimeLimitedRequest}), a 500 from a deltas
+ *   request that says the round's re-evaluation failed (unless the node is
+ *   stopping), a status not in `retryStatuses` and an error that is no network
+ *   error are not retried;
  * - a transaction submit ({@link isNonIdempotentRequest}) is retried only
  *   when the node surely did not take it;
  * - after `maxTries` tries, or with a `Retry-After` above `maxRetryAfterMs`,

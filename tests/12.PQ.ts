@@ -1,9 +1,11 @@
 /* eslint-env mocha */
 import assert from 'assert';
+import sha512 from 'js-sha512';
 import {
   decodeAddress,
   ALGORAND_ADDRESS_LENGTH,
   addressFromPQKey,
+  addressFromPQSig,
 } from '../src/encoding/address.js';
 import {
   addressWithSignersFromRawFalcon1024Signer,
@@ -19,6 +21,8 @@ import { pq25WordMnemonicToSeed } from '../src/mnemonic/mnemonic.js';
 import {
   decodeMsgpack,
   encodeMsgpack,
+  encodeJSON,
+  decodeJSON,
   signTransactionWithSigner,
   SignedTransaction,
   Transaction,
@@ -659,6 +663,89 @@ describe('ed25519 couldBeCurvePoint', () => {
         couldBeCurvePoint(hexToBytes(testCase.encoding_hex)),
         testCase.decodes_to_edwards25519_point
       );
+    });
+  });
+});
+
+describe('ML-DSA schemes', () => {
+  // Scheme tags and sizes of the node's SaltedKeySig ML-DSA schemes: tags in
+  // protocol/sig_scheme.go, sizes from crypto/mldsa (FIPS 204) as wired in
+  // data/transactions/sig_scheme.go.
+  const schemes = [
+    // The pk seeds are ones whose lowest off-curve salt is not 0.
+    { name: 'm4', pkSize: 1312, sigSize: 2420, pkSeed: 4, expectedSalt: 2 },
+    { name: 'm6', pkSize: 1952, sigSize: 3309, pkSeed: 8, expectedSalt: 3 },
+    { name: 'm8', pkSize: 2592, sigSize: 4627, pkSeed: 5, expectedSalt: 3 },
+  ];
+
+  // Deterministic filler so a failure is reproducible.
+  function seededBytes(length: number, seed: number): Uint8Array {
+    const out = new Uint8Array(length);
+    let x = seed;
+    for (let i = 0; i < length; i++) {
+      x = (x * 48271) % 2147483647;
+      out[i] = x % 256;
+    }
+    return out;
+  }
+
+  schemes.forEach(({ name, pkSize, sigSize, pkSeed, expectedSalt }, index) => {
+    describe(name, () => {
+      const scheme = new TextEncoder().encode(name);
+      const pk = seededBytes(pkSize, pkSeed);
+      const sig = seededBytes(sigSize, index + 101);
+      const { address, salt } = addressFromPQKey(scheme, pk);
+
+      it('derives SHA512/256("PQA" || scheme || salt || pk) off the curve', () => {
+        const preimage = concatArrays(
+          new TextEncoder().encode('PQA'),
+          scheme,
+          Uint8Array.of(salt),
+          pk
+        );
+        const expected = sha512.sha512_256.array(preimage);
+        assert.deepEqual(address.publicKey, Uint8Array.from(expected));
+        assert.ok(!couldBeCurvePoint(address.publicKey));
+
+        // The salt is the lowest one that gives an off-curve address.
+        assert.strictEqual(salt, expectedSalt);
+        for (let lower = 0; lower < salt; lower++) {
+          const hash = sha512.sha512_256.array(
+            concatArrays(
+              new TextEncoder().encode('PQA'),
+              scheme,
+              Uint8Array.of(lower),
+              pk
+            )
+          );
+          assert.ok(couldBeCurvePoint(Uint8Array.from(hash)));
+        }
+      });
+
+      it('round-trips a pqsig through msgpack and JSON', () => {
+        const txn = decodeMsgpack(
+          base64ToBytes(pqPaymentData.txnBlob),
+          Transaction
+        );
+        const stxn = new SignedTransaction({
+          txn,
+          pqsig: { sch: scheme, slt: salt, pk, sig },
+        });
+
+        const fromMsgpack = decodeMsgpack(
+          encodeMsgpack(stxn),
+          SignedTransaction
+        );
+        const fromJson = decodeJSON(encodeJSON(stxn), SignedTransaction);
+        [fromMsgpack, fromJson].forEach((decoded) => {
+          assert.ok(decoded.pqsig, 'expected pqsig to survive the round trip');
+          assert.deepEqual(decoded.pqsig!.sch, scheme);
+          assert.strictEqual(decoded.pqsig!.slt, salt);
+          assert.deepEqual(decoded.pqsig!.pk, pk);
+          assert.deepEqual(decoded.pqsig!.sig, sig);
+          assert.ok(addressFromPQSig(decoded.pqsig!).equals(address));
+        });
+      });
     });
   });
 });

@@ -672,9 +672,10 @@ describe('ML-DSA schemes', () => {
   // protocol/sig_scheme.go, sizes from crypto/mldsa (FIPS 204) as wired in
   // data/transactions/sig_scheme.go.
   const schemes = [
-    { name: 'm4', pkSize: 1312, sigSize: 2420 },
-    { name: 'm6', pkSize: 1952, sigSize: 3309 },
-    { name: 'm8', pkSize: 2592, sigSize: 4627 },
+    // The pk seeds are ones whose lowest off-curve salt is not 0.
+    { name: 'm4', pkSize: 1312, sigSize: 2420, pkSeed: 4, expectedSalt: 2 },
+    { name: 'm6', pkSize: 1952, sigSize: 3309, pkSeed: 8, expectedSalt: 3 },
+    { name: 'm8', pkSize: 2592, sigSize: 4627, pkSeed: 5, expectedSalt: 3 },
   ];
 
   // Deterministic filler so a failure is reproducible.
@@ -688,10 +689,10 @@ describe('ML-DSA schemes', () => {
     return out;
   }
 
-  schemes.forEach(({ name, pkSize, sigSize }, index) => {
+  schemes.forEach(({ name, pkSize, sigSize, pkSeed, expectedSalt }, index) => {
     describe(name, () => {
       const scheme = new TextEncoder().encode(name);
-      const pk = seededBytes(pkSize, index + 1);
+      const pk = seededBytes(pkSize, pkSeed);
       const sig = seededBytes(sigSize, index + 101);
       const { address, salt } = addressFromPQKey(scheme, pk);
 
@@ -707,6 +708,7 @@ describe('ML-DSA schemes', () => {
         assert.ok(!couldBeCurvePoint(address.publicKey));
 
         // The salt is the lowest one that gives an off-curve address.
+        assert.strictEqual(salt, expectedSalt);
         for (let lower = 0; lower < salt; lower++) {
           const hash = sha512.sha512_256.array(
             concatArrays(

@@ -276,11 +276,14 @@ function defaultDecision(
       return { retry: false, reason: 'time-limit' };
     }
     // The node could not reproduce the round: it fails the same way again,
-    // after re-running the block in one of its few re-evaluation slots
+    // after re-running the block in one of its few re-evaluation slots. Not
+    // when it failed because the node is stopping, which closes its stores:
+    // the retry may reach another node, or this one restarted
     if (
       status === 500 &&
       isReevaluatingRequest(ctx.method, ctx.path) &&
-      text.includes("re-evaluating the round's block failed")
+      text.includes("re-evaluating the round's block failed") &&
+      !/store closed|database is closed/.test(text)
     ) {
       return { retry: false, reason: 'not-retryable' };
     }
@@ -340,8 +343,9 @@ function defaultDecision(
  * - an aborted request is not retried;
  * - a 503 for history the node can't serve, a 504 from a request under the
  *   node's time limit ({@link isTimeLimitedRequest}), a 500 from a deltas
- *   request that says the round's re-evaluation failed, a status not in
- *   `retryStatuses` and an error that is no network error are not retried;
+ *   request that says the round's re-evaluation failed (unless the node is
+ *   stopping), a status not in `retryStatuses` and an error that is no network
+ *   error are not retried;
  * - a transaction submit ({@link isNonIdempotentRequest}) is retried only
  *   when the node surely did not take it;
  * - after `maxTries` tries, or with a `Retry-After` above `maxRetryAfterMs`,

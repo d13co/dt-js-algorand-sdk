@@ -290,6 +290,23 @@ describe('Retry policy', () => {
       );
     });
 
+    it('retries a failed re-evaluation of a node that is stopping', () => {
+      for (const cause of [
+        'timetravel: store closed',
+        'sql: database is closed',
+      ]) {
+        const message = `failed retrieving State Delta: re-evaluating the round's block failed: round 5: ${cause}`;
+        for (const path of ['/v2/deltas/5', '/v2/deltas/5/txn/state-changes']) {
+          const decision = retryDecision(
+            httpError(500, { message }),
+            ctx(1, 'get', path)
+          );
+          assert.strictEqual(decision.retry, true, `${path}: ${cause}`);
+          assert.strictEqual(decision.reason, 'server-error', path);
+        }
+      }
+    });
+
     it('never retries a 500 that says the round could not be re-evaluated', () => {
       const message =
         "failed retrieving State Delta: re-evaluating the round's block failed: round 5: the result differs from the stored changes";
